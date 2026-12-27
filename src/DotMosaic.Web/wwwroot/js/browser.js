@@ -1,6 +1,41 @@
 const maxSide = 2000; // plenty for 144 studs at 8 samples each
-let pixels = null;
 let photoUrl = null;
+
+// The import map of the page knows the real file name of the .NET runtime. Workers have no import map, so it is passed on.
+const worker = new Worker(new URL("./worker.js", import.meta.url), {
+  type: "module",
+  name: import.meta.resolve(new URL("_framework/dotnet.js", document.baseURI).href),
+});
+const builds = new Map();
+let lastBuild = 0;
+let preview = null;
+
+worker.onmessage = ({ data }) => {
+  const build = builds.get(data.id);
+  if (!build) return;
+  if (data.progress !== undefined) return void build.page.invokeMethodAsync("OnProgress", data.progress);
+  builds.delete(data.id);
+  if (data.error) return build.reject(new Error(data.error));
+  if (data.pixels) preview = data;
+  build.resolve(data.answer);
+};
+worker.onerror = event => {
+  for (const build of builds.values()) build.reject(new Error(event.message ?? "The worker could not start."));
+  builds.clear();
+};
+
+// Resolves to the answer of the worker, or to null when the build was stopped.
+export function build(request, page) {
+  const id = ++lastBuild;
+  return new Promise((resolve, reject) => {
+    builds.set(id, { resolve, reject, page });
+    worker.postMessage({ type: "build", id, request });
+  });
+}
+
+export function stop() {
+  worker.postMessage({ type: "stop" });
+}
 
 export async function decodePhoto(input) {
   const file = input.files[0];
@@ -19,16 +54,11 @@ export async function decodePhoto(input) {
   context.imageSmoothingQuality = "high";
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  pixels = new Uint8Array(context.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
+  const pixels = new Uint8Array(context.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
+  worker.postMessage({ type: "photo", width: canvas.width, height: canvas.height, pixels }, [pixels.buffer]);
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   photoUrl = URL.createObjectURL(file);
   return { url: photoUrl, width: canvas.width, height: canvas.height };
-}
-
-export function takePixels() {
-  const taken = pixels;
-  pixels = null;
-  return taken;
 }
 
 // Hands pasted and dropped images to the file input, so there is one way in.
@@ -48,11 +78,12 @@ export function watchPasteAndDrop(input) {
   document.addEventListener("drop", e => { e.preventDefault(); accept(e, e.dataTransfer); });
 }
 
-export function draw(canvas, width, height, rgba) {
-  canvas.width = width;
-  canvas.height = height;
-  const data = new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength);
-  canvas.getContext("2d").putImageData(new ImageData(data, width, height), 0, 0);
+// Draws the picture that came with the last answer.
+export function drawPreview(canvas) {
+  const image = new ImageData(new Uint8ClampedArray(preview.pixels.buffer), preview.width);
+  canvas.width = image.width;
+  canvas.height = image.height;
+  canvas.getContext("2d").putImageData(image, 0, 0);
 }
 
 export function startDrag(element, pointerId) {

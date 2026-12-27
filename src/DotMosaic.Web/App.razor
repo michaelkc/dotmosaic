@@ -17,7 +17,7 @@
                 <PhotoPicker Board="_board" Enabled="_everything || _dots.Count > 0" Photo="_photo" PhotoChanged="PhotoChanged"
                              Settings="_settings" SettingsChanged="SettingsChanged" />
             </div>
-            <MosaicResult Mosaic="_mosaic" Progress="_progress" Error="@_error" Everything="_everything" EverythingChanged="EverythingChanged" />
+            <MosaicResult @ref="_result" Mosaic="_mosaic" Busy="_running is not null" Error="@_error" Everything="_everything" EverythingChanged="EverythingChanged" />
         </div>
     }
 </main>
@@ -33,7 +33,7 @@
     private PhotoSettings _settings = new();
     private BrowserBridge.Photo? _photo;
     private Mosaic? _mosaic;
-    private double? _progress;
+    private MosaicResult? _result;
     private string? _error;
     private bool _loaded;
     private bool _everything; // use every shape and color instead of the dots you own
@@ -102,27 +102,18 @@
         _error = null;
         if (_photo is null || (!_everything && _dots.Values.All(q => q == 0)))
         {
-            (_mosaic, _progress) = (null, null);
+            (_mosaic, _running) = (null, null);
             return;
         }
 
         using var run = _running = new CancellationTokenSource();
-        _progress = 0;
+        _result?.ShowProgress(0);
+        StateHasChanged();
         try
         {
             await Task.Delay(250, run.Token);
-            var request = new MosaicRequest(_board, _everything ? Inventory.Everything : Lots, _photo.Image)
-            {
-                Crop = _settings.Crop, Adjustments = _settings.Adjustments, Options = _settings.Options,
-            };
-            var mosaic = await MosaicEngine.BuildAsync(request, async p =>
-            {
-                run.Token.ThrowIfCancellationRequested();
-                _progress = p;
-                StateHasChanged();
-                await Task.Delay(1, run.Token); // lets the browser draw and take clicks
-            }, run.Token);
-            _mosaic = mosaic;
+            var request = new WorkerRequest(_board.Columns, _board.Rows, _board.Color.Code, _everything ? Inventory.Everything : Lots, _settings);
+            _mosaic = await Browser.BuildAsync(request, p => { if (_running == run) _result?.ShowProgress(p); }, run.Token);
         }
         catch (OperationCanceledException) { }
         catch (Exception e)
@@ -132,7 +123,7 @@
         }
         finally
         {
-            if (_running == run) (_running, _progress) = (null, null);
+            if (_running == run) _running = null;
         }
     }
 }

@@ -13,7 +13,7 @@ You need the .NET 10 SDK.
 ## How it is split
 
 - `src/DotMosaic.Core` is the engine: matching, stock, the preview picture and the Studio export. It has no UI and no package dependencies.
-- `src/DotMosaic.Web` is the Blazor WebAssembly front end. It only collects input, calls `MosaicEngine.BuildAsync` and shows the result.
+- `src/DotMosaic.Web` is the Blazor WebAssembly front end. It collects input, calls `MosaicEngine.BuildAsync` in a web worker (`MosaicWorker.cs`, `js/worker.js`) so that the page stays quick, and shows the result.
 - `tests/DotMosaic.Core.Tests` tests the engine.
 - `samples` holds one exported model in both file formats.
 

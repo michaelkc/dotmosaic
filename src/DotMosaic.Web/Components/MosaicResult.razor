@@ -10,11 +10,11 @@
     </div>
     @if (Mosaic is null)
     {
-        <p class="placeholder">@(Error is null && Progress is null ? "Your mosaic appears here once you have chosen dots, a baseplate and a photo." : "")</p>
+        <p class="placeholder">@(Error is null && !Busy ? "Your mosaic appears here once you have chosen dots, a baseplate and a photo." : "")</p>
     }
-    @if (Progress is { } p)
+    @if (Busy)
     {
-        <p class="status" role="status" aria-busy="true">Placing dots, @($"{p * 100:0}%")</p>
+        <p class="status" role="status" aria-busy="true">Placing dots, @($"{_progress * 100:0}%")</p>
     }
     else if (Error is not null)
     {
@@ -62,7 +62,7 @@
 
 @code {
     [Parameter] public Mosaic? Mosaic { get; set; }
-    [Parameter] public double? Progress { get; set; }
+    [Parameter] public bool Busy { get; set; }
     [Parameter] public string? Error { get; set; }
     /// <summary>Whether to use every shape and color instead of the dots you own.</summary>
     [Parameter] public bool Everything { get; set; }
@@ -73,14 +73,20 @@
     private Mosaic? _drawn;
     private string _name = "Dot mosaic";
 
-    private bool Busy => Progress is not null;
+    private double _progress;
+
+    /// <summary>Shows how far the engine is. A method and not a parameter, so that the rest of the page is not drawn again each time.</summary>
+    public void ShowProgress(double progress)
+    {
+        _progress = progress;
+        StateHasChanged();
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (Mosaic is null || ReferenceEquals(Mosaic, _drawn)) return;
         _drawn = Mosaic;
-        var longest = Math.Max(Mosaic.Board.Width, Mosaic.Board.Height);
-        await Browser.DrawAsync(_canvas, PreviewRenderer.Render(Mosaic, Math.Clamp(1200 / longest, 10, 24)));
+        await Browser.DrawPreviewAsync(_canvas);
     }
 
     private Task SaveStudio() => Browser.SaveFileAsync(FileName + ".io", StudioExport.ToStudioFile(Mosaic!, _name));

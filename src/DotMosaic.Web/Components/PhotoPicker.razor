@@ -55,9 +55,9 @@
     {
         get
         {
-            var (x, y, w, h) = Settings.Crop.Area(Photo!.Image.Width, Photo.Image.Height, Aspect);
+            var (x, y, w, h) = Settings.Crop.Area(Photo!.Width, Photo.Height, Aspect);
             return FormattableString.Invariant(
-                $"width:{100 * Photo.Image.Width / w:0.###}%;height:{100 * Photo.Image.Height / h:0.###}%;left:{-100 * x / w:0.###}%;top:{-100 * y / h:0.###}%");
+                $"width:{100 * Photo.Width / w:0.###}%;height:{100 * Photo.Height / h:0.###}%;left:{-100 * x / w:0.###}%;top:{-100 * y / h:0.###}%");
         }
     }
 
@@ -88,8 +88,8 @@
     private async Task Drag(PointerEventArgs e)
     {
         if (_drag is not { } d) return;
-        var (_, _, w, h) = d.Crop.Area(Photo!.Image.Width, Photo.Image.Height, Aspect);
-        double roomX = Photo.Image.Width - w, roomY = Photo.Image.Height - h;
+        var (_, _, w, h) = d.Crop.Area(Photo!.Width, Photo.Height, Aspect);
+        double roomX = Photo.Width - w, roomY = Photo.Height - h;
         await Change(Settings with
         {
             Crop = d.Crop with
