@@ -1,0 +1,97 @@
+<section class="card result">
+    <h2>4. Mosaic</h2>
+    <label><input type="checkbox" checked="@Everything" @onchange="e => EverythingChanged.InvokeAsync(e.Value is true)" /> Pretend I have every shape and color, unlimited</label>
+    @if (Everything)
+    {
+        <p class="hint">Your own list is not used or changed.</p>
+    }
+    <div class="mosaic-frame" hidden="@(Mosaic is null)">
+        <canvas @ref="_canvas" role="img" aria-label="Preview of the mosaic seen from above"></canvas>
+    </div>
+    @if (Mosaic is null)
+    {
+        <p class="placeholder">@(Error is null && Progress is null ? "Your mosaic appears here once you have chosen dots, a baseplate and a photo." : "")</p>
+    }
+    @if (Progress is { } p)
+    {
+        <p class="status" role="status" aria-busy="true">Placing dots, @($"{p * 100:0}%")</p>
+    }
+    else if (Error is not null)
+    {
+        <p class="status error" role="alert">@Error</p>
+    }
+    else if (Mosaic is not null)
+    {
+        <p class="status" role="status">@Mosaic.DotCount.ToString("N0") dots placed.@(Mosaic.BareCount > 0 ? $" {Mosaic.BareCount:N0} studs are bare because you ran out." : "")</p>
+    }
+
+    @if (Mosaic is not null)
+    {
+        <label>Name<input type="text" @bind="_name" maxlength="80" /></label>
+        <div class="actions">
+            <button type="button" disabled="@Busy" @onclick="SaveStudio">Download Studio file (.io)</button>
+            <button type="button" class="secondary" disabled="@Busy" @onclick="SaveLDraw">Download LDraw file (.ldr)</button>
+        </div>
+        <p class="status">Open either one in BrickLink Studio. If the .io file does not open, use the LDraw file, which holds the same model.</p>
+
+        <details>
+            <summary>Dots used</summary>
+            <div class="used-table" tabindex="0" role="region" aria-label="Dots used">
+                <table>
+                    <thead><tr><th scope="col">Dot</th><th scope="col">Used</th>@if (!Everything) {<th scope="col">Left</th>}</tr></thead>
+                    <tbody>
+                        @foreach (var (lot, used) in Mosaic.Usage.Where(u => u.Used > 0).OrderByDescending(u => u.Used))
+                        {
+                            var color = LegoColors.Get(lot.ColorCode);
+                            var shape = DotShapes.Get(lot.ShapeId);
+                            <tr>
+                                <th scope="row"><DotIcon Shape="shape" Color="@color.Hex" />@color.Name, @shape.Name</th>
+                                <td>@used.ToString("N0")</td>
+                                @if (!Everything)
+                                {
+                                    <td>@(lot.Quantity is { } q ? (q - used).ToString("N0") : "plenty")</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+</section>
+
+@code {
+    [Parameter] public Mosaic? Mosaic { get; set; }
+    [Parameter] public double? Progress { get; set; }
+    [Parameter] public string? Error { get; set; }
+    /// <summary>Whether to use every shape and color instead of the dots you own.</summary>
+    [Parameter] public bool Everything { get; set; }
+    [Parameter] public EventCallback<bool> EverythingChanged { get; set; }
+    [Inject] private BrowserBridge Browser { get; set; } = default!;
+
+    private ElementReference _canvas;
+    private Mosaic? _drawn;
+    private string _name = "Dot mosaic";
+
+    private bool Busy => Progress is not null;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Mosaic is null || ReferenceEquals(Mosaic, _drawn)) return;
+        _drawn = Mosaic;
+        var longest = Math.Max(Mosaic.Board.Width, Mosaic.Board.Height);
+        await Browser.DrawAsync(_canvas, PreviewRenderer.Render(Mosaic, Math.Clamp(1200 / longest, 10, 24)));
+    }
+
+    private Task SaveStudio() => Browser.SaveFileAsync(FileName + ".io", StudioExport.ToStudioFile(Mosaic!, _name));
+    private Task SaveLDraw() => Browser.SaveFileAsync(FileName + ".ldr", System.Text.Encoding.UTF8.GetBytes(StudioExport.ToLDraw(Mosaic!, _name)));
+
+    private string FileName
+    {
+        get
+        {
+            var name = string.Concat(_name.Select(c => char.IsControl(c) || "\\/:*?\"<>|".Contains(c) ? '-' : c)).Trim(' ', '.');
+            return name.Length == 0 ? "Dot mosaic" : name;
+        }
+    }
+}

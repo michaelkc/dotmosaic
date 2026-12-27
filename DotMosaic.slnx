@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DotMosaic.Core/DotMosaic.Core.csproj" />
+    <Project Path="src/DotMosaic.Web/DotMosaic.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DotMosaic.Core.Tests/DotMosaic.Core.Tests.csproj" />
+  </Folder>
+</Solution>

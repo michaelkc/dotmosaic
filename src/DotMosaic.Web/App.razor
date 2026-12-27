@@ -1,0 +1,138 @@
+@using System.Text.Json
+<header class="site">
+    <a class="brand" href="https://www.michaelkc.dk/">michaelkc.dk</a>
+    <nav><ul><li><a href="https://www.michaelkc.dk/tools/">Tools</a></li></ul></nav>
+</header>
+<main class="container">
+    <span class="eyebrow">Tool</span>
+    <h1>Dot mosaic maker</h1>
+    <p class="lead">Turn a photo into a mosaic of the LEGO dots you own, and open it in BrickLink Studio.</p>
+
+    @if (_loaded)
+    {
+        <DotPicker Dots="_dots" Changed="DotsChanged" />
+        <div class="grid workspace">
+            <div>
+                <PlatePicker Board="_board" BoardChanged="BoardChanged" Shortage="Shortage" />
+                <PhotoPicker Board="_board" Enabled="_everything || _dots.Count > 0" Photo="_photo" PhotoChanged="PhotoChanged"
+                             Settings="_settings" SettingsChanged="SettingsChanged" />
+            </div>
+            <MosaicResult Mosaic="_mosaic" Progress="_progress" Error="@_error" Everything="_everything" EverythingChanged="EverythingChanged" />
+        </div>
+    }
+</main>
+
+@code {
+    private const string DotsKey = "dot-mosaic.dots", BoardKey = "dot-mosaic.board";
+    private sealed record SavedBoard(int Columns, int Rows, int Color);
+
+    [Inject] private BrowserBridge Browser { get; set; } = default!;
+
+    private readonly Dictionary<(string Shape, int Color), int?> _dots = [];
+    private Board _board = new(BasePlate.Standard, 1, 1, BasePlate.Colors[0]);
+    private PhotoSettings _settings = new();
+    private BrowserBridge.Photo? _photo;
+    private Mosaic? _mosaic;
+    private double? _progress;
+    private string? _error;
+    private bool _loaded;
+    private bool _everything; // use every shape and color instead of the dots you own
+    private CancellationTokenSource? _running;
+
+    private IReadOnlyList<DotLot> Lots => _dots.Select(d => new DotLot(d.Key.Shape, d.Key.Color, d.Value)).ToList();
+
+    private long? Shortage => _everything || _dots.Count == 0 || _dots.Values.Any(q => q is null)
+        ? null : _board.Width * _board.Height - _dots.Values.Sum(q => (long)q!.Value);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (await Browser.LoadAsync(DotsKey) is { } dots)
+                foreach (var lot in Inventory.FromJson(dots)) _dots[(lot.ShapeId, lot.ColorCode)] = lot.Quantity;
+            if (await Browser.LoadAsync(BoardKey) is { } json && JsonSerializer.Deserialize<SavedBoard>(json) is { } b)
+            {
+                var most = MosaicEngine.MaxStudsPerSide / BasePlate.Standard.Studs;
+                _board = new(BasePlate.Standard, Math.Clamp(b.Columns, 1, most), Math.Clamp(b.Rows, 1, most),
+                    BasePlate.Colors.FirstOrDefault(c => c.Code == b.Color) ?? BasePlate.Colors[0]);
+            }
+        }
+        catch (Exception e) when (e is FormatException or JsonException or ArgumentException)
+        {
+            // What was remembered cannot be read, so start without it.
+        }
+        _loaded = true;
+    }
+
+    private async Task DotsChanged()
+    {
+        await Browser.StoreAsync(DotsKey, Inventory.ToJson(Lots));
+        await Rebuild();
+    }
+
+    private Task EverythingChanged(bool everything)
+    {
+        _everything = everything;
+        return Rebuild();
+    }
+
+    private async Task BoardChanged(Board board)
+    {
+        _board = board;
+        await Browser.StoreAsync(BoardKey, JsonSerializer.Serialize(new SavedBoard(board.Columns, board.Rows, board.Color.Code)));
+        await Rebuild();
+    }
+
+    private Task PhotoChanged(BrowserBridge.Photo photo)
+    {
+        _photo = photo;
+        return Rebuild();
+    }
+
+    private Task SettingsChanged(PhotoSettings settings)
+    {
+        _settings = settings;
+        return Rebuild();
+    }
+
+    /// <summary>Makes the mosaic again shortly after the last change. A newer change stops an older run.</summary>
+    private async Task Rebuild()
+    {
+        _running?.Cancel();
+        _error = null;
+        if (_photo is null || (!_everything && _dots.Values.All(q => q == 0)))
+        {
+            (_mosaic, _progress) = (null, null);
+            return;
+        }
+
+        using var run = _running = new CancellationTokenSource();
+        _progress = 0;
+        try
+        {
+            await Task.Delay(250, run.Token);
+            var request = new MosaicRequest(_board, _everything ? Inventory.Everything : Lots, _photo.Image)
+            {
+                Crop = _settings.Crop, Adjustments = _settings.Adjustments, Options = _settings.Options,
+            };
+            var mosaic = await MosaicEngine.BuildAsync(request, async p =>
+            {
+                run.Token.ThrowIfCancellationRequested();
+                _progress = p;
+                StateHasChanged();
+                await Task.Delay(1, run.Token); // lets the browser draw and take clicks
+            }, run.Token);
+            _mosaic = mosaic;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e);
+            (_mosaic, _error) = (null, "The mosaic could not be made. Change a setting to try again.");
+        }
+        finally
+        {
+            if (_running == run) (_running, _progress) = (null, null);
+        }
+    }
+}

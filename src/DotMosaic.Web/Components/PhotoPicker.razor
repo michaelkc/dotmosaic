@@ -1,0 +1,104 @@
+<section class="card">
+    <h2>3. Photo</h2>
+    @if (!Enabled)
+    {
+        <p class="hint">Choose at least one dot first.</p>
+    }
+    <label class="@($"button file-button {(Photo is null ? "" : "secondary")}")" aria-disabled="@(Enabled ? "false" : "true")">
+        @(Photo is null ? "Choose a photo" : "Choose another photo")
+        <input type="file" accept="image/*" disabled="@(!Enabled)" @ref="_input" @onchange="Take" />
+    </label>
+    <p class="status">You can also paste or drop one. The photo stays in your browser.</p>
+    @if (_error is not null)
+    {
+        <p class="status error" role="alert">@_error</p>
+    }
+
+    @if (Photo is not null)
+    {
+        <div class="crop-frame" style="aspect-ratio:@Board.Width/@Board.Height" @ref="_frame"
+             @onpointerdown="StartDrag" @onpointermove="Drag" @onpointerup="EndDrag" @onpointercancel="EndDrag">
+            <img src="@Photo.Url" alt="Your photo, cropped to the shape of the board" draggable="false" style="@ImageStyle" />
+        </div>
+        <Slider Label="Zoom" Min="1" Max="6" Value="Settings.Crop.Zoom" ValueChanged="v => Change(Settings with { Crop = Settings.Crop with { Zoom = v } })" Hint="Drag the photo to move it." />
+        <Slider Label="Brightness" Min="-1" Value="Settings.Adjustments.Brightness" ValueChanged="v => Change(Settings with { Adjustments = Settings.Adjustments with { Brightness = v } })" />
+        <Slider Label="Contrast" Min="-1" Value="Settings.Adjustments.Contrast" ValueChanged="v => Change(Settings with { Adjustments = Settings.Adjustments with { Contrast = v } })" />
+        <Slider Label="Color strength" Min="-1" Value="Settings.Adjustments.Saturation" ValueChanged="v => Change(Settings with { Adjustments = Settings.Adjustments with { Saturation = v } })" />
+        <Slider Label="Follow edges" Value="Settings.Options.Detail" ValueChanged="v => Change(Settings with { Options = Settings.Options with { Detail = v } })" Hint="Turns quarter and half circles along lines in the photo." />
+        <Slider Label="Mix colors" Value="Settings.Options.Dither" ValueChanged="v => Change(Settings with { Options = Settings.Options with { Dither = v } })" Hint="Mixes neighboring dots to imitate shades you do not have." />
+        <button type="button" class="ghost small" @onclick="() => Change(new PhotoSettings())">Reset</button>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Board Board { get; set; } = default!;
+    [Parameter] public bool Enabled { get; set; }
+    [Parameter] public BrowserBridge.Photo? Photo { get; set; }
+    [Parameter] public EventCallback<BrowserBridge.Photo> PhotoChanged { get; set; }
+    [Parameter, EditorRequired] public PhotoSettings Settings { get; set; } = default!;
+    [Parameter] public EventCallback<PhotoSettings> SettingsChanged { get; set; }
+    [Inject] private BrowserBridge Browser { get; set; } = default!;
+
+    private ElementReference _input, _frame;
+    private string? _error;
+    private (double X, double Y, double Width, double Height, Crop Crop)? _drag;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await Browser.WatchPasteAndDropAsync(_input);
+    }
+
+    private double Aspect => (double)Board.Width / Board.Height;
+
+    // Places the whole photo behind the frame so that the cropped area fills it.
+    private string ImageStyle
+    {
+        get
+        {
+            var (x, y, w, h) = Settings.Crop.Area(Photo!.Image.Width, Photo.Image.Height, Aspect);
+            return FormattableString.Invariant(
+                $"width:{100 * Photo.Image.Width / w:0.###}%;height:{100 * Photo.Image.Height / h:0.###}%;left:{-100 * x / w:0.###}%;top:{-100 * y / h:0.###}%");
+        }
+    }
+
+    private async Task Take()
+    {
+        _error = null;
+        try
+        {
+            if (await Browser.TakePhotoAsync(_input) is not { } photo) return;
+            await SettingsChanged.InvokeAsync(Settings with { Crop = new() });
+            await PhotoChanged.InvokeAsync(photo);
+        }
+        catch (JSException)
+        {
+            _error = "Your browser could not read that image. Try a JPEG or PNG.";
+        }
+    }
+
+    private Task Change(PhotoSettings settings) => SettingsChanged.InvokeAsync(settings);
+
+    private async Task StartDrag(PointerEventArgs e)
+    {
+        var crop = Settings.Crop;
+        var size = await Browser.StartDragAsync(_frame, e.PointerId);
+        _drag = (e.ClientX, e.ClientY, size[0], size[1], crop);
+    }
+
+    private async Task Drag(PointerEventArgs e)
+    {
+        if (_drag is not { } d) return;
+        var (_, _, w, h) = d.Crop.Area(Photo!.Image.Width, Photo.Image.Height, Aspect);
+        double roomX = Photo.Image.Width - w, roomY = Photo.Image.Height - h;
+        await Change(Settings with
+        {
+            Crop = d.Crop with
+            {
+                CenterX = roomX < 0.5 ? 0.5 : Math.Clamp(d.Crop.CenterX - (e.ClientX - d.X) * w / d.Width / roomX, 0, 1),
+                CenterY = roomY < 0.5 ? 0.5 : Math.Clamp(d.Crop.CenterY - (e.ClientY - d.Y) * h / d.Height / roomY, 0, 1),
+            }
+        });
+    }
+
+    private void EndDrag() => _drag = null;
+}

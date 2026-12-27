@@ -1,0 +1,48 @@
+<section class="card">
+    <h2>2. Baseplate</h2>
+    <p class="hint">Standard 32 × 32 studs. Its color shows wherever a dot does not cover the whole stud.</p>
+    <fieldset class="plate-colors">
+        <legend>Color</legend>
+        @foreach (var color in BasePlate.Colors)
+        {
+            <label>
+                <input type="radio" name="plate-color" checked="@(color == Board.Color)" @onchange="() => Set(Board with { Color = color })" />
+                <span class="swatch" style="background:@color.Hex"></span>@color.Name
+            </label>
+        }
+    </fieldset>
+    <div class="pair">
+        <label>Baseplates across
+            <select value="@Board.Columns" @onchange="e => Set(Board with { Columns = Number(e) })">
+                @for (var i = 1; i <= Most; i++)
+                {
+                    <option value="@i">@i</option>
+                }
+            </select>
+        </label>
+        <label>Baseplates down
+            <select value="@Board.Rows" @onchange="e => Set(Board with { Rows = Number(e) })">
+                @for (var i = 1; i <= Most; i++)
+                {
+                    <option value="@i">@i</option>
+                }
+            </select>
+        </label>
+    </div>
+    <p class="status">@Board.Width × @Board.Height studs, about @((Board.Width * 0.8).ToString("0.#")) × @((Board.Height * 0.8).ToString("0.#")) cm. It takes @((Board.Width * Board.Height).ToString("N0")) dots.</p>
+    @if (Shortage is > 0)
+    {
+        <p class="status error" role="status">You are @Shortage.Value.ToString("N0") dots short, so some studs will stay bare.</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Board Board { get; set; } = default!;
+    [Parameter] public EventCallback<Board> BoardChanged { get; set; }
+    [Parameter] public long? Shortage { get; set; }
+
+    private int Most => MosaicEngine.MaxStudsPerSide / Board.Plate.Studs;
+
+    private Task Set(Board board) => BoardChanged.InvokeAsync(board);
+    private static int Number(ChangeEventArgs e) => int.Parse((string)e.Value!);
+}

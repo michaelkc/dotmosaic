@@ -1,0 +1,176 @@
+<section class="card">
+    <h2>1. Your dots</h2>
+    <p class="hint">Pick a shape, then tick the colors you have. Type how many, or leave the number empty if you have plenty.</p>
+
+    <div class="picker">
+        <div class="shapes" role="group" aria-label="Shape">
+            @foreach (var shape in Shapes)
+            {
+                var count = Dots.Keys.Count(k => k.Shape == shape.Id);
+                <button type="button" class="shape" aria-pressed="@(shape == _shape ? "true" : "false")" @onclick="() => _shape = shape">
+                    <DotIcon Shape="shape" />
+                    <span>@shape.Name<small>@shape.BrickLinkId</small></span>
+                    @if (count > 0)
+                    {
+                        <span class="tag" title="Colors you have">@count</span>
+                    }
+                </button>
+            }
+            <label><input type="checkbox" @bind="_showPlates" /> Also show 1 x 1 plates</label>
+        </div>
+
+        <div>
+            <div class="actions toolbar">
+                <input type="search" class="small" placeholder="Find a color" aria-label="Find a color" @bind="_search" @bind:event="oninput" />
+                <label><input type="checkbox" @bind="_onlyMine" /> Only the ones I have</label>
+            </div>
+            <div class="color-list" tabindex="0" role="region" aria-label="@($"Colors of {_shape.Name}")">
+                @foreach (var group in Colors.GroupBy(c => c.Group))
+                {
+                    <h3 @key="group.Key">@(group.Key == ColorGroup.Special ? "Satin, glitter and glow" : group.Key == ColorGroup.Metallic ? "Metallic and pearl" : group.Key)</h3>
+                    <ul @key="@($"{group.Key} list")">
+                        @foreach (var color in group)
+                        {
+                            var key = (_shape.Id, color.Code);
+                            var have = Dots.TryGetValue(key, out var quantity);
+                            <li @key="key">
+                                <label>
+                                    <input type="checkbox" checked="@have" @onchange="() => Toggle(key)" />
+                                    <span class="swatch" style="@Swatch(color)"></span>@color.Name
+                                </label>
+                                @if (have)
+                                {
+                                    <input type="number" class="small" min="0" inputmode="numeric" placeholder="plenty" aria-label="@($"How many: {color.Name}")"
+                                           value="@quantity" @onchange="e => SetQuantity(key, e.Value?.ToString())" />
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (!Colors.Any())
+                {
+                    <p class="empty">@(_search.Trim().Length > 0 ? "This shape has no color with that name." : "You have not ticked any colors for this shape.")</p>
+                }
+            </div>
+        </div>
+    </div>
+
+    <p class="status" role="status">@Summary</p>
+    @if (_error is not null)
+    {
+        <p class="status error" role="alert">@_error</p>
+    }
+    <div class="actions">
+        <button type="button" class="secondary" disabled="@(Dots.Count == 0)" @onclick="Save">Download list</button>
+        <label class="button secondary file-button">Upload list<InputFile OnChange="Load" accept=".json,application/json" /></label>
+        <button type="button" class="ghost" @onclick="AddSet" title="1,040 tiles in 19 colors">Add set 41935 Lots of DOTS</button>
+        <button type="button" class="ghost" disabled="@(Dots.Count == 0 && _cleared is null)" @onclick="ClearOrUndo">@(_cleared is null ? "Clear all" : "Undo clear")</button>
+    </div>
+    <p class="status">Your dots are saved in this browser. To use them on another computer, download the list and upload it there. Uploading replaces the list you have.</p>
+</section>
+
+@code {
+    /// <summary>What you own, by shape and color. A null quantity means plenty.</summary>
+    [Parameter, EditorRequired] public Dictionary<(string Shape, int Color), int?> Dots { get; set; } = default!;
+    [Parameter] public EventCallback Changed { get; set; }
+    [Inject] private BrowserBridge Browser { get; set; } = default!;
+
+    private string _search = "";
+    private bool _onlyMine, _showPlates;
+    private string? _error;
+    private Dictionary<(string, int), int?>? _cleared;
+
+    private DotShape _shape = DotShapes.Square;
+
+    private IEnumerable<DotShape> Shapes => DotShapes.All.Where(s =>
+        s.Kind != DotKind.Plate || _showPlates || s == _shape || Dots.Keys.Any(k => k.Shape == s.Id));
+
+    // The colors the shape has been made in, plus any others from a list saved earlier, so that they can be removed.
+    private IEnumerable<LegoColor> Colors
+    {
+        get
+        {
+            var exist = LegoColors.For(_shape).Select(c => c.Code).ToHashSet();
+            return LegoColors.All.Where(c =>
+            {
+                var have = Dots.ContainsKey((_shape.Id, c.Code));
+                return (have || (!_onlyMine && exist.Contains(c.Code))) && c.Name.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase);
+            });
+        }
+    }
+
+    private static string Swatch(LegoColor color) => color.Alpha == 255
+        ? $"background:{color.Hex}"
+        : $"background:linear-gradient({color.Hex}{color.Alpha:X2} 0 0), repeating-conic-gradient(#999 0 25%, #fff 0 50%) 0 0 / 10px 10px";
+
+    private string Summary
+    {
+        get
+        {
+            if (Dots.Count == 0) return "No dots chosen yet.";
+            var colors = Dots.Keys.Select(k => k.Color).Distinct().Count();
+            var total = Dots.Values.Any(q => q is null) ? "plenty of dots" : $"{Dots.Values.Sum(q => (long)q!.Value):N0} dots";
+            return $"You have {total} in {colors} {(colors == 1 ? "color" : "colors")}.";
+        }
+    }
+
+    private Task Toggle((string, int) key)
+    {
+        if (!Dots.Remove(key)) Dots[key] = null;
+        return Notify();
+    }
+
+    private Task SetQuantity((string, int) key, string? text)
+    {
+        Dots[key] = int.TryParse(text, out var n) ? Math.Clamp(n, 0, 1_000_000) : null;
+        return Notify();
+    }
+
+    private Task AddSet()
+    {
+        foreach (var lot in Inventory.LotsOfDots)
+        {
+            var key = (lot.ShapeId, lot.ColorCode);
+            Dots[key] = Dots.TryGetValue(key, out var have) ? have + lot.Quantity : lot.Quantity;
+        }
+        return Notify();
+    }
+
+    private Task ClearOrUndo()
+    {
+        var restore = _cleared;
+        var clear = restore is null ? new Dictionary<(string, int), int?>(Dots) : null;
+        Dots.Clear();
+        foreach (var (key, quantity) in restore ?? []) Dots[key] = quantity;
+        var result = Notify();
+        _cleared = clear;
+        return result;
+    }
+
+    private async Task Save() =>
+        await Browser.SaveFileAsync("my-dots.json", System.Text.Encoding.UTF8.GetBytes(
+            Inventory.ToJson(Dots.Select(d => new DotLot(d.Key.Shape, d.Key.Color, d.Value)))));
+
+    private async Task Load(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            using var reader = new StreamReader(e.File.OpenReadStream());
+            var lots = Inventory.FromJson(await reader.ReadToEndAsync());
+            Dots.Clear();
+            foreach (var lot in lots) Dots[(lot.ShapeId, lot.ColorCode)] = lot.Quantity;
+            await Notify();
+        }
+        catch (Exception error) when (error is FormatException or IOException)
+        {
+            _error = error.Message;
+        }
+    }
+
+    private Task Notify()
+    {
+        _error = null;
+        _cleared = null;
+        return Changed.InvokeAsync();
+    }
+}
