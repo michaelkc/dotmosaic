@@ -1,0 +1,36 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: dotmosaic
+  title: Dot mosaic maker
+  description: >-
+    Turns a photo into a mosaic of the 1x1 LEGO dots you own and saves it as a
+    model for BrickLink Studio. Made for LEGO builders; everything runs in the
+    browser and photos are never uploaded.
+  annotations:
+    github.com/project-slug: michaelkc/dotmosaic
+  tags:
+    - csharp
+    - dotnet
+    - blazor
+    - webassembly
+    - deploy-github-pages
+  links:
+    - url: https://www.michaelkc.dk/dotmosaic/
+      title: Live site
+      icon: web
+      type: website
+    - url: https://github.com/michaelkc/dotmosaic/actions/workflows/pages.yml
+      title: "CI: Publish to GitHub Pages"
+      icon: github
+      type: ci-cd
+    - url: https://github.com/michaelkc/dotmosaic/blob/main/README.md
+      title: README
+      icon: docs
+      type: documentation
+spec:
+  type: website
+  lifecycle: production
+  owner: user:default/michaelkc
+  dependsOn:
+    - resource:default/github-pages
