@@ -23,7 +23,7 @@ metadata:
     - url: https://github.com/michaelkc/dotmosaic/actions/workflows/pages.yml
       title: "CI: Publish to GitHub Pages"
       icon: github
-      type: ci-cd
+      type: ci
     - url: https://github.com/michaelkc/dotmosaic/blob/main/README.md
       title: README
       icon: docs
